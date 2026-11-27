@@ -1,0 +1,120 @@
+<meta charset="utf-8">
+<title>Emirates Fountain Tower</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+  /* Layout: full-bleed night scene; one glass control rail along the bottom (version strip + views). Single dark look by design. */
+  :root {
+    --night: #070b16;
+    --night-2: #101a33;
+    --glass: rgba(9, 14, 28, 0.78);
+    --line: rgba(190, 219, 75, 0.22);
+    --fg: #eef1e8;
+    --muted: #9ba6a0;
+    --lime: #bedb4b;
+    --green: #006242;
+    --display: "Sora", "Inter", system-ui, sans-serif;
+    --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: dark;
+  }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    background: radial-gradient(120% 80% at 70% 0%, var(--night-2) 0%, var(--night) 60%);
+    color: var(--fg); font-family: var(--body); overflow: hidden;
+  }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #stage canvas:active { cursor: grabbing; }
+
+  .top {
+    position: fixed; top: calc(env(safe-area-inset-top, 0px) + 14px);
+    left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none;
+  }
+  .brand { pointer-events: auto; }
+  .brand h1 { font-family: var(--display); font-weight: 600; font-size: clamp(1.05rem, 2.4vw, 1.45rem); margin: 0; letter-spacing: 0.01em; text-wrap: balance; }
+  .brand p { margin: 4px 0 0; color: var(--muted); font-size: 0.8rem; }
+  .views { display: flex; gap: 6px; pointer-events: auto; flex-wrap: wrap; justify-content: flex-end; }
+
+  button { font: inherit; color: inherit; }
+  .pill {
+    background: var(--glass); border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px;
+    font-size: 0.8rem; font-weight: 500; cursor: pointer; backdrop-filter: blur(8px);
+  }
+  .pill:hover { border-color: var(--lime); }
+  .pill[aria-pressed="true"] { background: var(--green); border-color: var(--lime); }
+  :focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+
+  .rail {
+    position: fixed; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+    left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px));
+    max-width: 980px; margin: 0 auto;
+    background: var(--glass); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(10px);
+    padding: 10px 12px 8px; display: grid; gap: 6px;
+  }
+  .rail-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .label { font-size: 0.68rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+  #vname { font-family: var(--display); font-weight: 600; font-size: 0.98rem; color: var(--fg); margin-top: 2px; }
+  .nav { display: flex; gap: 6px; }
+  .nav .pill { padding: 6px 11px; }
+  #versions { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 4px; scrollbar-width: thin; }
+  .chip {
+    flex: 0 0 auto; display: grid; justify-items: center; gap: 4px; padding: 5px 5px 4px;
+    background: transparent; border: 1px solid transparent; border-radius: 10px; cursor: pointer;
+  }
+  .chip img { width: 18px; height: 74px; object-fit: cover; border-radius: 3px; display: block; box-shadow: 0 0 0 1px rgba(255,255,255,0.08); }
+  .chip .k { font-size: 0.7rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .chip:hover { border-color: var(--line); }
+  .chip[aria-pressed="true"] { border-color: var(--lime); background: rgba(0, 98, 66, 0.35); }
+  .chip[aria-pressed="true"] .k { color: var(--lime); }
+  .hint { color: var(--muted); font-size: 0.72rem; }
+
+  #status {
+    position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted);
+    font-size: 0.9rem; padding-inline: max(16px, env(safe-area-inset-left, 0px));
+  }
+  @media (max-width: 640px) {
+    .brand p { display: none; }
+    .chip img { width: 15px; height: 62px; }
+    .hint { display: none; }
+  }
+</style>
+
+<div id="stage" aria-label="Interactive 3D model of the Emirates Fountain tower. Drag to orbit, scroll or pinch to zoom."></div>
+<div id="status" role="status">Building the tower…</div>
+
+<header class="top">
+  <div class="brand">
+    <h1>Emirates Fountain Tower</h1>
+    <p>Live ALDAR screens · cream panel 1408 × 5888 px</p>
+  </div>
+  <div class="views" role="group" aria-label="Camera">
+    <button class="pill" type="button" data-view="street" id="view-street">Street</button>
+    <button class="pill" type="button" data-view="front" id="view-front">Front</button>
+    <button class="pill" type="button" data-view="aerial" id="view-aerial">Aerial</button>
+    <button class="pill" type="button" id="auto" aria-pressed="true">Auto-rotate</button>
+  </div>
+</header>
+
+<section class="rail" aria-label="Cream panel versions">
+  <div class="rail-head">
+    <div>
+      <div class="label">Cream panel version</div>
+      <div id="vname">Loading…</div>
+    </div>
+    <div class="nav">
+      <button class="pill" type="button" id="prev" aria-label="Previous version">◀</button>
+      <button class="pill" type="button" id="next" aria-label="Next version">▶</button>
+    </div>
+  </div>
+  <div id="versions"></div>
+  <div class="hint">Drag to orbit · scroll or pinch to zoom · ← → to switch versions</div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+/*__TOWER_JS__*/
+</script>

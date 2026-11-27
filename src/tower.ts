@@ -1,0 +1,382 @@
+// Emirates Fountain tower — interactive 3D model of the Live ALDAR screens (three.js r128, global THREE).
+// Units: 1 = 1000 screen pixels (each LED face is modelled at its real pixel proportions).
+// Build: tsc/transpile to tower.js; the page loads three.min.js + OrbitControls first, then fetches textures.json.
+
+declare const THREE: any;
+
+interface CreamVersion { key: string; title: string; img: string; thumb: string; }
+interface Textures {
+  cream: CreamVersion[];
+  black: string; cap: string; download: string; stripTall: string; stripShort: string;
+  photos: { Discover: string; Reward: string; Meal: string; Beach: string };
+}
+type ViewName = "street" | "front" | "aerial";
+
+const PX = 1 / 1000;
+// Real screen sizes (px) → model units
+const SIZE = {
+  cap: { w: 896, h: 768 },          // LED1B  green Live ALDAR caps
+  black: { w: 1152, h: 1024 },      // LED2B  black "Elevating life." cards
+  cream: { w: 1408, h: 5888 },      // LED3   tall cream panels (the 12 versions)
+  photo: { w: 2304, h: 2304 },      // photo cards on the cube
+  download: { w: 1024, h: 2304 },   // LED4A  download panels on the cube
+  stripTall: { w: 384, h: 3328 },   // LED5   black LED pillars under the saucer
+  stripShort: { w: 384, h: 3072 },
+};
+// Vertical stack (model units, ground = 0)
+const Y = {
+  plinthTop: 0.4,
+  cubeBottom: 4.3,
+  get cubeTop() { return this.cubeBottom + SIZE.photo.h * PX; },
+  get creamBottom() { return this.cubeTop + 0.35; },
+  get creamTop() { return this.creamBottom + SIZE.cream.h * PX; },
+  get blackBottom() { return this.creamTop + 0.06; },
+  get blackTop() { return this.blackBottom + SIZE.black.h * PX; },
+  get capBottom() { return this.blackTop + 0.06; },
+  get capTop() { return this.capBottom + SIZE.cap.h * PX; },
+};
+// The two metal rings cross the tall panels at ~52–62% and ~74–84% of their height (from the top)
+const RING_FRACTIONS = [0.57, 0.79];
+
+const VIEWS: Record<ViewName, { pos: [number, number, number]; target: [number, number, number] }> = {
+  street: { pos: [21.5, 1.8, 27], target: [0, 5.3, 0] },
+  front: { pos: [0.01, 5.6, 36], target: [0, 5.4, 0] },
+  aerial: { pos: [23, 27, 23], target: [0, 5, 0] },
+};
+
+function loadTexture(src: string): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const t = new THREE.Texture(img);
+      t.encoding = THREE.sRGBEncoding; t.anisotropy = 8; t.needsUpdate = true;
+      resolve(t);
+    };
+    img.onerror = () => reject(new Error("texture failed to load"));
+    img.src = src;
+  });
+}
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = src; });
+}
+
+// A lit LED face: unlit material so the artwork reads at full brightness at night
+function ledFace(tex: any, w: number, h: number): any {
+  const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+}
+
+// Four faces around a square column of side `w`, centred at height `cy`
+function ring4(group: any, make: (i: number) => any, w: number, cy: number, inset = 0.002): any[] {
+  const out: any[] = [];
+  for (let i = 0; i < 4; i++) {
+    const m = make(i), a = (i * Math.PI) / 2, d = w / 2 + inset;
+    m.position.set(Math.sin(a) * d, cy, Math.cos(a) * d);
+    m.rotation.y = a;
+    group.add(m); out.push(m);
+  }
+  return out;
+}
+
+// LED ring content: a seamless scrolling ticker on brand green (white copy, lime "Download")
+function tickerTexture(alt: boolean): any {
+  const c = document.createElement("canvas"); c.width = 2048; c.height = 96;
+  const g = c.getContext("2d")!;
+  g.fillStyle = alt ? "#006242" : "#00330c"; g.fillRect(0, 0, c.width, c.height);
+  g.font = '600 50px "Sora", "Inter", sans-serif'; g.textBaseline = "middle";
+  const parts: Array<[string, string]> = [["Elevating life.", "#ffffff"], ["  •  ", "#bedb4b"], ["Download", "#bedb4b"], [" the app today.", "#ffffff"], ["  •  ", "#bedb4b"]];
+  const unit = parts.reduce((w, [t]) => w + g.measureText(t).width, 0);
+  const reps = Math.max(1, Math.floor(c.width / unit)), gap = (c.width - reps * unit) / reps;   // whole repeats that fit: seamless wrap
+  let x = gap / 2;
+  for (let i = 0; i < reps; i++) {
+    for (const [t, col] of parts) { g.fillStyle = col; g.fillText(t, x, c.height / 2 + 2); x += g.measureText(t).width; }
+    x += gap;
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding; t.wrapS = THREE.RepeatWrapping; t.repeat.set(2, 1); t.anisotropy = 8;
+  return t;
+}
+
+function beam(from: any, to: any, radius: number, mat: any): any {
+  const dir = new THREE.Vector3().subVectors(to, from), len = dir.length();
+  const m = new THREE.Mesh(new THREE.BoxGeometry(radius, len, radius), mat);
+  m.position.copy(from).addScaledVector(dir, 0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  return m;
+}
+
+class TowerApp {
+  private renderer: any; private scene: any; private camera: any; private controls: any;
+  private creamFaces: any[] = []; private creamTextures: any[] = [];
+  private ringTextures: Array<{ tex: any; speed: number }> = [];
+  private clock = new THREE.Clock();
+  private current = 0; private auto: boolean;
+  private flight: { from: any; to: any; tFrom: any; tTo: any; t: number } | null = null;
+
+  constructor(private host: HTMLElement) {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.auto = !reduce;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.outputEncoding = THREE.sRGBEncoding;
+    host.appendChild(this.renderer.domElement);
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.Fog(0x070b16, 30, 70);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
+    this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true; this.controls.dampingFactor = 0.08;
+    this.controls.minDistance = 5; this.controls.maxDistance = 48;
+    this.controls.maxPolarAngle = Math.PI * 0.55;
+    this.controls.autoRotateSpeed = 0.6;
+    this.controls.addEventListener("start", () => { this.flight = null; });
+    this.setView("street", true);
+    window.addEventListener("resize", () => this.resize());
+    this.resize();
+  }
+
+  async build(tex: Textures): Promise<void> {
+    const s = this.scene;
+    s.add(new THREE.HemisphereLight(0x8fa7d9, 0x0a0f1c, 0.55));
+    const key = new THREE.DirectionalLight(0xc9d6ff, 0.5); key.position.set(10, 20, 8); s.add(key);
+    const warm = new THREE.PointLight(0xffc27a, 0.9, 24); warm.position.set(0, 2.5, 0); s.add(warm);
+
+    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa3b5, metalness: 0.85, roughness: 0.28 });
+    const concrete = new THREE.MeshStandardMaterial({ color: 0x3a3f4b, metalness: 0.1, roughness: 0.85 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x0c1018, roughness: 0.9 });
+
+    // ground + water ring
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x05070d, roughness: 0.4, metalness: 0.3 }));
+    ground.rotation.x = -Math.PI / 2; s.add(ground);
+    const pool = new THREE.Mesh(new THREE.RingGeometry(4.2, 7.5, 64), new THREE.MeshStandardMaterial({ color: 0x0b1a33, roughness: 0.15, metalness: 0.6 }));
+    pool.rotation.x = -Math.PI / 2; pool.position.y = 0.01; s.add(pool);
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(4.8, Y.plinthTop, 4.8), concrete); plinth.position.y = Y.plinthTop / 2; s.add(plinth);
+    // fountain jets: a ring of soft points around the plinth
+    const jetMat = new THREE.MeshBasicMaterial({ color: 0xfff1c4, transparent: true, opacity: 0.85 });
+    for (let i = 0; i < 72; i++) {
+      const a = (i / 72) * Math.PI * 2, r = 5.2 + (i % 3) * 0.35;
+      const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 0.5 + (i % 4) * 0.15, 6), jetMat);
+      jet.position.set(Math.cos(a) * r, 0.3, Math.sin(a) * r); s.add(jet);
+    }
+
+    // octagon outline shared by the middle LED block and the saucer: a chamfered octagon — the 4 photo cards are the wide faces, the 4 download panels the angled corners
+    const pw = SIZE.photo.w * PX, dw = SIZE.download.w * PX, cubeH = SIZE.photo.h * PX;
+    const apo = pw / 2 + dw / Math.SQRT2;                       // axis -> wide face
+    const cornerApo = (pw / 2 + apo) / Math.SQRT2;              // axis -> corner face
+    const octo = (grow: number) => {                            // octagon outline in plan (x, z), optionally grown outward
+      const a = pw / 2 + grow * 0.4142, b = apo + grow, pts: any[] = [];
+      for (const [x, z] of [[a, b], [b, a], [b, -a], [a, -b], [-a, -b], [-b, -a], [-b, a], [-a, b]]) pts.push(new THREE.Vector2(x, z));
+      return new THREE.Shape(pts);
+    };
+    const prism = (shape: any, h: number, mat: any, y0: number) => {
+      const m = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false }), mat);
+      m.rotation.x = Math.PI / 2; m.position.y = y0 + h; return m;   // shape plane -> horizontal, extruded downward from y0+h
+    };
+
+    // base, as in the reference photo: a pale saucer under the block, four dark legs splaying out to the ground.
+    // The saucer's top is the block's own octagon (same width), tapering in underneath.
+    const SAUCER_H = 0.24, saucerBottom = Y.cubeBottom - SAUCER_H - 0.05, TAPER = 0.9;   // thin plate, gentle bevel
+    // pale soffit: vertex colours grade the underside from near-white at the centre to soft grey at the edge
+    const saucerMat = new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0x2a2e38, roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide });
+    const topPts: any[] = octo(0.03).getPoints(), yTop = Y.cubeBottom - 0.05;
+    const pos: number[] = [], col: number[] = [];
+    const EDGE = [0.74, 0.76, 0.8], SIDE = [0.82, 0.84, 0.88], CENTRE = [0.96, 0.97, 0.99];
+    const tri = (p: number[], q: number[], r: number[], cp: number[], cq: number[], cr: number[]) => { pos.push(...p, ...q, ...r); col.push(...cp, ...cq, ...cr); };
+    for (let i = 0; i < 8; i++) {
+      const A = topPts[i], B = topPts[(i + 1) % 8];
+      const a1 = [A.x, yTop, A.y], b1 = [B.x, yTop, B.y];
+      const a0 = [A.x * TAPER, saucerBottom, A.y * TAPER], b0 = [B.x * TAPER, saucerBottom, B.y * TAPER];
+      tri(a1, b1, b0, SIDE, SIDE, EDGE); tri(a1, b0, a0, SIDE, EDGE, EDGE);          // bevelled edge
+      tri([0, saucerBottom, 0], b0, a0, CENTRE, EDGE, EDGE);                        // underside soffit
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    sg.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    sg.computeVertexNormals();
+    s.add(new THREE.Mesh(sg, saucerMat));
+    s.add(prism(octo(0.045), 0.035, new THREE.MeshBasicMaterial({ color: 0xf2f5ff }), yTop - 0.035));   // crisp lit edge band on the same outline
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.95, metalness: 0.02 });
+    // each leg gets its own frame: Y along the leg, X across it (horizontal), Z out of its outward face — the LED strips mount on +Z
+    const LEG_W = 0.52, LEG_D = 0.52;                    // square section: one LED strip covers each long face
+    const legs: Array<{ mid: any; basis: any; len: number }> = [];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const foot = new THREE.Vector3(sx * 3.15, 0, sz * 3.15), head = new THREE.Vector3(sx * 1.3, saucerBottom + 0.06, sz * 1.3);   // meets the tapered underside
+      const yAx = new THREE.Vector3().subVectors(head, foot), len = yAx.length(); yAx.normalize();
+      const out = new THREE.Vector3(sx, 0, sz).normalize();
+      const xAx = new THREE.Vector3().crossVectors(yAx, out).normalize();
+      const zAx = new THREE.Vector3().crossVectors(xAx, yAx).normalize();          // outward, tilted with the leg
+      const basis = new THREE.Matrix4().makeBasis(xAx, yAx, zAx);
+      const mid = new THREE.Vector3().addVectors(foot, head).multiplyScalar(0.5);
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(LEG_W, len, LEG_D), legMat);
+      leg.quaternion.setFromRotationMatrix(basis); leg.position.copy(mid); s.add(leg);
+      legs.push({ mid, basis, len });
+    }
+
+    const [black, cap, stripTall, stripShort] = await Promise.all(
+      [tex.black, tex.cap, tex.stripTall, tex.stripShort].map(loadTexture));
+    this.creamTextures = await Promise.all(tex.cream.map((c) => loadTexture(c.img)));
+
+    // middle LED block (outline defined above with the saucer)
+    s.add(prism(octo(-0.01), cubeH - 0.01, dark, Y.cubeBottom));
+    const [dlTex, ...photoTex] = await Promise.all([tex.download, tex.photos.Discover, tex.photos.Reward, tex.photos.Meal, tex.photos.Beach].map(loadTexture));
+    const cyMid = Y.cubeBottom + cubeH / 2;
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2, c = a + Math.PI / 4;
+      const face = ledFace(photoTex[i], pw, cubeH);
+      face.position.set(Math.sin(a) * (apo + 0.004), cyMid, Math.cos(a) * (apo + 0.004)); face.rotation.y = a; s.add(face);
+      const corner = ledFace(dlTex, dw, cubeH);
+      corner.position.set(Math.sin(c) * (cornerApo + 0.004), cyMid, Math.cos(c) * (cornerApo + 0.004)); corner.rotation.y = c; s.add(corner);
+    }
+    s.add(prism(octo(0.06), 0.08, steel, Y.cubeTop));          // octagonal top rim
+    s.add(prism(octo(0.03), 0.05, steel, Y.cubeBottom - 0.05)); // and a thin bottom rim
+
+    // black LED strips on the front (outward) and back (inward) faces of every leg, following its slope; the sides stay concrete
+    for (const L of legs) {
+      const faces: Array<[any, { w: number; h: number }, number, number]> = [   // texture, size, yaw in leg frame, face offset
+        [stripTall, SIZE.stripTall, 0, LEG_D / 2], [stripShort, SIZE.stripShort, Math.PI, LEG_D / 2]];   // front + back only (no LED on the sides)
+      for (const [t, sz, yaw, off] of faces) {
+        const w = (yaw === 0 || yaw === Math.PI ? LEG_W : LEG_D) - 0.04;    // fill the face, small border
+        const h = w * sz.h / sz.w;                                         // keep the strip artwork's proportions
+        const g = new THREE.Group();                                       // leg frame
+        const f = ledFace(t, w, h);
+        f.rotation.y = yaw;
+        f.position.set(Math.sin(yaw) * (off + 0.003), L.len / 2 - 0.18 - h / 2, Math.cos(yaw) * (off + 0.003));   // top 0.18 below the leg top
+        g.add(f);
+        g.quaternion.setFromRotationMatrix(L.basis); g.position.copy(L.mid);
+        s.add(g);
+      }
+    }
+
+    // tall cream panels (the 12 versions) on a square shaft, rings + corner poles in front
+    const cw = SIZE.cream.w * PX, ch = SIZE.cream.h * PX, cy = Y.creamBottom + ch / 2;
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(cw - 0.01, ch, cw - 0.01), dark); shaft.position.y = cy; s.add(shaft);
+    this.creamFaces = ring4(s, () => ledFace(this.creamTextures[0], cw, ch), cw, cy);
+    // LED rings: curved LED ribbons (open cylinders) with a scrolling ticker, thin steel lips top and bottom
+    await document.fonts.ready;
+    // Free-standing LED rings: round, set well clear of the vertical panels (gap all round), held by brackets from the corner poles
+    const corner = (cw / 2) * Math.SQRT2;                 // panel corner distance from the axis
+    RING_FRACTIONS.forEach((f, k) => {
+      const r = corner + 0.38, h = 0.32, y = Y.creamTop - f * ch;
+      const t = tickerTexture(k % 2 === 1);
+      this.ringTextures.push({ tex: t, speed: k % 2 ? -0.018 : 0.022 });
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 128, 1, true),
+        new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide, toneMapped: false }));
+      band.position.y = y; s.add(band);
+      for (const dy of [-h / 2, h / 2]) {               // thin steel lips on the screen edges
+        const lip = new THREE.Mesh(new THREE.TorusGeometry(r, 0.02, 8, 128), steel);
+        lip.rotation.x = Math.PI / 2; lip.position.y = y + dy; s.add(lip);
+      }
+      for (let c = 0; c < 4; c++) {                     // brackets: corner pole -> ring
+        const a = Math.PI / 4 + (c * Math.PI) / 2;
+        for (const dy of [-h * 0.3, h * 0.3]) {
+          s.add(beam(new THREE.Vector3(Math.sin(a) * corner, y + dy, Math.cos(a) * corner),
+                     new THREE.Vector3(Math.sin(a) * (r - 0.02), y + dy, Math.cos(a) * (r - 0.02)), 0.035, steel));
+        }
+      }
+    });
+    const lightMat = new THREE.MeshBasicMaterial({ color: 0xf4f6ff });
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, Y.capTop - Y.cubeTop + 0.4, 10), steel);
+      pole.position.set(sx * cw / 2, (Y.capTop + Y.cubeTop) / 2, sz * cw / 2); s.add(pole);
+      for (let y = Y.creamBottom + 0.3; y < Y.creamTop; y += 0.75) {
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), lightMat);
+        dot.position.set(sx * (cw / 2 + 0.12), y, sz * (cw / 2 + 0.12)); s.add(dot);
+      }
+    }
+
+    // black cards and green caps
+    const bw = SIZE.black.w * PX, bh = SIZE.black.h * PX;
+    const bBox = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.01, bh, bw - 0.01), dark); bBox.position.y = Y.blackBottom + bh / 2; s.add(bBox);
+    ring4(s, () => ledFace(black, bw, bh), bw, Y.blackBottom + bh / 2);
+    const kw = SIZE.cap.w * PX, kh = SIZE.cap.h * PX;
+    const kBox = new THREE.Mesh(new THREE.BoxGeometry(kw - 0.01, kh, kw - 0.01), dark); kBox.position.y = Y.capBottom + kh / 2; s.add(kBox);
+    ring4(s, () => ledFace(cap, kw, kh), kw, Y.capBottom + kh / 2);
+
+    // globe
+    const globe = new THREE.Mesh(new THREE.IcosahedronGeometry(0.62, 1), new THREE.MeshBasicMaterial({ color: 0xb9c6ff, wireframe: true }));
+    globe.position.y = Y.capTop + 0.75; s.add(globe);
+    const glow = new THREE.PointLight(0xe8eeff, 1.1, 10); glow.position.y = Y.capTop + 0.75; s.add(glow);
+
+    this.loop();
+  }
+
+  setVersion(i: number): void {
+    this.current = (i + this.creamTextures.length) % this.creamTextures.length;
+    for (const f of this.creamFaces) { f.material.map = this.creamTextures[this.current]; f.material.needsUpdate = true; }
+  }
+  get version(): number { return this.current; }
+
+  setAuto(on: boolean): void { this.auto = on; }
+  get autoRotate(): boolean { return this.auto; }
+
+  setView(v: ViewName, instant = false): void {
+    const to = new THREE.Vector3(...VIEWS[v].pos), tTo = new THREE.Vector3(...VIEWS[v].target);
+    if (instant) { this.camera.position.copy(to); this.controls.target.copy(tTo); this.controls.update(); return; }
+    this.flight = { from: this.camera.position.clone(), to, tFrom: this.controls.target.clone(), tTo, t: 0 };
+  }
+
+  private resize(): void {
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    this.renderer.setSize(w, h, false); this.camera.aspect = w / h;
+    this.camera.fov = w < 640 ? 46 : 38; this.camera.updateProjectionMatrix();
+  }
+
+  private loop = (): void => {
+    requestAnimationFrame(this.loop);
+    if (this.flight) {
+      const f = this.flight; f.t = Math.min(1, f.t + 0.025);
+      const e = f.t < 0.5 ? 2 * f.t * f.t : 1 - Math.pow(-2 * f.t + 2, 2) / 2;
+      this.camera.position.lerpVectors(f.from, f.to, e); this.controls.target.lerpVectors(f.tFrom, f.tTo, e);
+      if (f.t >= 1) this.flight = null;
+    }
+    const dt = Math.min(this.clock.getDelta(), 0.1);
+    if (this.auto) for (const r of this.ringTextures) r.tex.offset.x = (r.tex.offset.x + r.speed * dt * 4) % 1;   // ticker scrolls (pauses with Auto-rotate)
+    this.controls.autoRotate = this.auto && !this.flight;
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+  };
+}
+
+// ---------- page wiring ----------
+async function main(): Promise<void> {
+  const stage = document.getElementById("stage")!;
+  const status = document.getElementById("status")!;
+  const chips = document.getElementById("versions")!;
+  const name = document.getElementById("vname")!;
+  const autoBtn = document.getElementById("auto") as HTMLButtonElement;
+  if (typeof THREE === "undefined" || !THREE.OrbitControls) { status.textContent = "3D library failed to load. Reload the page to try again."; return; }
+  const app = new TowerApp(stage);
+  let tex: Textures;
+  try { tex = await (await fetch("textures.json")).json(); }
+  catch { status.textContent = "Screen artwork failed to load. Reload the page to try again."; return; }
+
+  tex.cream.forEach((c, i) => {
+    const b = document.createElement("button");
+    b.className = "chip"; b.id = "v-" + c.key; b.type = "button";
+    b.setAttribute("aria-label", `${c.key} ${c.title}`);
+    b.innerHTML = `<img src="${c.thumb}" alt=""><span class="k">${c.key}</span>`;
+    b.addEventListener("click", () => pick(i));
+    chips.appendChild(b);
+  });
+  const pick = (i: number) => {
+    app.setVersion(i);
+    const c = tex.cream[app.version];
+    name.textContent = `${c.key} · ${c.title}`;
+    chips.querySelectorAll(".chip").forEach((el, j) => el.setAttribute("aria-pressed", String(j === app.version)));
+    (chips.children[app.version] as HTMLElement).scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+  document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) =>
+    b.addEventListener("click", () => app.setView(b.dataset.view as ViewName)));
+  autoBtn.setAttribute("aria-pressed", String(app.autoRotate));
+  autoBtn.addEventListener("click", () => { app.setAuto(!app.autoRotate); autoBtn.setAttribute("aria-pressed", String(app.autoRotate)); });
+  document.getElementById("prev")!.addEventListener("click", () => pick(app.version - 1));
+  document.getElementById("next")!.addEventListener("click", () => pick(app.version + 1));
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight") pick(app.version + 1);
+    if (e.key === "ArrowLeft") pick(app.version - 1);
+  });
+  await app.build(tex);
+  const start = tex.cream.findIndex((c) => c.key === "D");
+  pick(start >= 0 ? start : 0);
+  status.hidden = true;
+}
+main();

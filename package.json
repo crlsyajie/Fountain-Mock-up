@@ -1,0 +1,14 @@
+{
+  "name": "fountain-mock-up",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interactive 3D mock-up of the Emirates Fountain tower LED screens (three.js, TypeScript).",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "python3 -m http.server 8790"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}
