@@ -2,7 +2,7 @@
   "name": "fountain-mock-up",
   "version": "1.0.0",
   "private": true,
-  "description": "Interactive 3D mock-up of the Emirates Fountain tower LED screens (three.js, TypeScript).",
+  "description": "Interactive 3D mock-up of the Sheikh Zayed Fountain tower LED screens (three.js, TypeScript).",
   "type": "module",
   "scripts": {
     "build": "node build.mjs",

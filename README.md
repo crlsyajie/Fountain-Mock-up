@@ -1,6 +1,6 @@
-# Fountain-Mock-up
+# Sheikh Zayed Fountain
 
-Interactive 3D mock-up of the Emirates Fountain tower and its Live ALDAR LED screens, built with three.js and TypeScript.
+Interactive 3D mock-up of the Sheikh Zayed Fountain tower and its Live ALDAR LED screens, built with three.js and TypeScript.
 
 Every screen is modelled at its real pixel proportions (1 unit = 1000 px):
 

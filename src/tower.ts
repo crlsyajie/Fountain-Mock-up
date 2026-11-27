@@ -1,4 +1,4 @@
-// Emirates Fountain tower — interactive 3D model of the Live ALDAR screens (three.js r128, global THREE).
+// Sheikh Zayed Fountain tower — interactive 3D model of the Live ALDAR screens (three.js r128, global THREE).
 // Units: 1 = 1000 screen pixels (each LED face is modelled at its real pixel proportions).
 // Build: tsc/transpile to tower.js; the page loads three.min.js + OrbitControls first, then fetches textures.json.
 
