@@ -138,7 +138,6 @@ class TowerApp {
     const s = this.scene;
     s.add(new THREE.HemisphereLight(0x8fa7d9, 0x0a0f1c, 0.55));
     const key = new THREE.DirectionalLight(0xc9d6ff, 0.5); key.position.set(10, 20, 8); s.add(key);
-    const warm = new THREE.PointLight(0xffc27a, 0.9, 24); warm.position.set(0, 2.5, 0); s.add(warm);
 
     const steel = new THREE.MeshStandardMaterial({ color: 0x9aa3b5, metalness: 0.85, roughness: 0.28 });
     const concrete = new THREE.MeshStandardMaterial({ color: 0x3a3f4b, metalness: 0.1, roughness: 0.85 });
