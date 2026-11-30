@@ -40,3 +40,13 @@ npm run build
 `npm run build` type-checks `src/tower.ts` in strict mode, compiles it, and regenerates `index.html`.
 
 three.js r128 and OrbitControls load from cdnjs / jsDelivr at runtime.
+
+## V2 handover demo
+
+`v2-demo/` holds the approved version (V2 · Photo, cream, gradient) on its own, for the team installing the content:
+
+- `v2-demo/index.html`: a standalone page with all artwork embedded, so it opens with a double-click. Green numbers mark each screen; click a number or a row in the "What goes where" panel to see that screen's file large with its pixel size and file name.
+- `v2-demo/screen-placement-map.png`: a printable sheet with the tower from two sides and every screen numbered.
+- `v2-demo/src/`: the TypeScript and page template the demo is built from.
+
+The full-size screen files (numbered 01–11 to match) are delivered separately in the handover pack.

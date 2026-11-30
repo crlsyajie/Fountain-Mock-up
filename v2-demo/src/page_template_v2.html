@@ -1,0 +1,167 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sheikh Zayed Fountain V2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+  /* Layout: full-bleed night scene; camera pills top right, screen-guide legend bottom right. Single dark look by design. */
+  :root {
+    --night: #070b16;
+    --night-2: #101a33;
+    --glass: rgba(9, 14, 28, 0.78);
+    --line: rgba(190, 219, 75, 0.22);
+    --fg: #eef1e8;
+    --muted: #9ba6a0;
+    --lime: #bedb4b;
+    --green: #006242;
+    --display: "Sora", "Inter", system-ui, sans-serif;
+    --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: dark;
+  }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    background: radial-gradient(120% 80% at 70% 0%, var(--night-2) 0%, var(--night) 60%);
+    color: var(--fg); font-family: var(--body); overflow: hidden;
+  }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #stage canvas:active { cursor: grabbing; }
+
+  .top {
+    position: fixed; top: calc(env(safe-area-inset-top, 0px) + 14px);
+    left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none;
+  }
+  .brand { pointer-events: auto; }
+  .brand h1 { font-family: var(--display); font-weight: 600; font-size: clamp(1.05rem, 2.4vw, 1.45rem); margin: 0; letter-spacing: 0.01em; text-wrap: balance; }
+  .brand p { margin: 4px 0 0; color: var(--muted); font-size: 0.8rem; }
+  .views { display: flex; gap: 6px; pointer-events: auto; flex-wrap: wrap; justify-content: flex-end; }
+
+  button { font: inherit; color: inherit; }
+  .pill {
+    background: var(--glass); border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px;
+    font-size: 0.8rem; font-weight: 500; cursor: pointer; backdrop-filter: blur(8px);
+  }
+  .pill:hover { border-color: var(--lime); }
+  .pill[aria-pressed="true"] { background: var(--green); border-color: var(--lime); }
+  :focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+
+  /* screen guide labels */
+  #labels { position: fixed; inset: 0; pointer-events: none; }
+  .tag { pointer-events: auto; cursor: pointer; border: 0; padding: 0; }
+  .tag:hover { background: #d8ef77; }
+  .tag {
+    position: absolute; left: 0; top: 0; margin: -13px 0 0 -13px; width: 26px; height: 26px; border-radius: 50%;
+    display: grid; place-items: center; background: var(--lime); color: #0b1a10; font: 700 0.78rem/1 var(--body);
+    box-shadow: 0 0 0 2px rgba(7, 11, 22, 0.85), 0 2px 8px rgba(0, 0, 0, 0.5); font-variant-numeric: tabular-nums;
+  }
+  /* legend: what goes where */
+  .legend-wrap {
+    position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+    width: min(360px, calc(100vw - 32px)); display: grid; gap: 8px; justify-items: end;
+  }
+  #legend {
+    width: 100%; max-height: min(68vh, 620px); overflow-y: auto; background: var(--glass); border: 1px solid var(--line);
+    border-radius: 16px; backdrop-filter: blur(10px); padding: 12px 14px;
+  }
+  #legend h2 { font-family: var(--display); font-size: 0.95rem; font-weight: 600; margin: 0 0 2px; }
+  #legend p { margin: 0 0 10px; color: var(--muted); font-size: 0.74rem; line-height: 1.4; }
+  #legend-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  #legend-list .item {
+    width: 100%; display: grid; grid-template-columns: 26px 1fr; gap: 10px; align-items: start; text-align: left;
+    background: transparent; border: 1px solid transparent; border-radius: 10px; padding: 6px; margin: -6px 0; cursor: pointer;
+  }
+  #legend-list .item:hover { border-color: var(--line); background: rgba(0, 98, 66, 0.25); }
+  #legend-list .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--lime); color: #0b1a10; font-weight: 700; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+  #legend-list .txt { display: grid; gap: 1px; min-width: 0; }
+  #legend-list b { font-weight: 600; font-size: 0.84rem; }
+  #legend-list small { color: var(--muted); font-size: 0.72rem; }
+  #legend-list code { font-size: 0.66rem; color: #cfe39a; overflow-wrap: anywhere; }
+  .hint { color: var(--muted); font-size: 0.72rem; }
+  /* content viewer */
+  #viewer {
+    border: 1px solid var(--line); border-radius: 18px; padding: 0; background: #0b1120; color: var(--fg);
+    width: min(1100px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto;
+  }
+  #v-x {
+    position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; border-radius: 50%; z-index: 2;
+    background: var(--glass); border: 1px solid var(--line); color: var(--fg); font-size: 1.2rem; line-height: 1; cursor: pointer;
+  }
+  #v-x:hover { border-color: var(--lime); }
+  #viewer::backdrop { background: rgba(3, 6, 14, 0.78); backdrop-filter: blur(4px); }
+  .v-body { display: grid; grid-template-columns: 1fr minmax(220px, 280px); max-height: calc(100dvh - 34px); }
+  .imgs { display: grid; place-items: center; gap: 14px; padding: 20px; background: #05080f; overflow: auto; min-height: 0; }
+  .imgs img { max-width: 100%; max-height: calc(100dvh - 90px); object-fit: contain; display: block; box-shadow: 0 0 0 1px rgba(255,255,255,0.1); }
+  .imgs.wide { align-content: center; }
+  .imgs.wide img { width: 100%; max-height: none; image-rendering: auto; }
+  .v-info { padding: 20px; display: grid; align-content: start; gap: 10px; border-left: 1px solid var(--line); }
+  .v-info .num { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--lime); color: #0b1a10; font-weight: 700; }
+  .v-info h3 { font-family: var(--display); font-size: 1.15rem; font-weight: 600; margin: 0; text-wrap: balance; }
+  .v-info .dim { font-size: 1.5rem; font-family: var(--display); font-weight: 600; color: var(--lime); font-variant-numeric: tabular-nums; }
+  .v-info .where { color: var(--muted); font-size: 0.85rem; margin-top: -6px; }
+  .v-info code { font-size: 0.74rem; color: #cfe39a; overflow-wrap: anywhere; }
+  #v-close { justify-self: start; margin-top: 6px; }
+  @media (max-width: 720px) {
+    .v-body { grid-template-columns: 1fr; max-height: none; }
+    .v-info { border-left: 0; border-top: 1px solid var(--line); }
+    .imgs img { max-height: 52dvh; }
+  }
+  #status {
+    position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted);
+    font-size: 0.9rem; padding-inline: max(16px, env(safe-area-inset-left, 0px));
+  }
+  @media (max-width: 640px) {
+    .brand p { display: none; }
+    #legend { max-height: 46vh; }
+  }
+</style>
+
+<div id="stage" aria-label="Interactive 3D model of the Sheikh Zayed Fountain tower. Drag to orbit, scroll or pinch to zoom."></div>
+<div id="status" role="status">Building the tower…</div>
+
+<header class="top">
+  <div class="brand">
+    <h1>Sheikh Zayed Fountain · V2</h1>
+    <p>Version V2 · Photo, cream, gradient · screen guide</p>
+  </div>
+  <div class="views" role="group" aria-label="Camera">
+    <button class="pill" type="button" data-view="street" id="view-street">Street</button>
+    <button class="pill" type="button" data-view="front" id="view-front">Front</button>
+    <button class="pill" type="button" data-view="aerial" id="view-aerial">Aerial</button>
+    <button class="pill" type="button" id="auto" aria-pressed="true">Auto-rotate</button>
+    <button class="pill" type="button" id="labels-toggle" aria-pressed="true">Screen labels</button>
+  </div>
+</header>
+
+<div id="labels"></div>
+<dialog id="viewer" aria-labelledby="v-title">
+  <button type="button" id="v-x" aria-label="Close">×</button>
+  <div class="v-body">
+    <div id="v-imgs" class="imgs"></div>
+    <div class="v-info">
+      <span class="num" id="v-num"></span>
+      <h3 id="v-title"></h3>
+      <div class="dim" id="v-size"></div>
+      <div class="where" id="v-where"></div>
+      <code id="v-file"></code>
+      <button class="pill" type="button" id="v-close">Close</button>
+    </div>
+  </div>
+</dialog>
+<aside class="legend-wrap" aria-label="Screen guide">
+  <div id="legend">
+    <h2>What goes where</h2>
+    <p>Each number on the tower matches a file in the Screen-content folder. Click a number or a row to see the file large.</p>
+    <ol id="legend-list"></ol>
+  </div>
+  <button class="pill" type="button" id="legend-toggle" aria-expanded="true" aria-controls="legend">Screen guide</button>
+</aside>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>/*__TEX_INLINE__*/</script>
+<script>
+/*__TOWER_JS__*/
+</script>

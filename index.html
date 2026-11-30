@@ -426,8 +426,9 @@ class TowerApp {
         const lightMat = new THREE.MeshBasicMaterial({ color: 0xf4f6ff });
         for (const sx of [-1, 1])
             for (const sz of [-1, 1]) {
-                const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, Y.capTop - Y.cubeTop + 0.4, 10), steel);
-                pole.position.set(sx * cw / 2, (Y.capTop + Y.cubeTop) / 2, sz * cw / 2);
+                // corner poles run the height of the cream panels only (block top -> cream top); nothing sticks up past them
+                const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, Y.creamTop - Y.cubeTop + 0.02, 10), steel);
+                pole.position.set(sx * cw / 2, (Y.creamTop + Y.cubeTop) / 2, sz * cw / 2);
                 s.add(pole);
                 for (let y = Y.creamBottom + 0.3; y < Y.creamTop; y += 0.75) {
                     const dot = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), lightMat);
