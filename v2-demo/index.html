@@ -586,7 +586,7 @@ class TowerApp {
         const legMat = [legSide, legSide, legEdge, legEdge, legEdge, legEdge]; // box faces: ±X (wide, grilles), ±Y, ±Z (narrow, LED strips)
         // each leg gets its own frame: Y along the leg, X across it (horizontal), Z out of its outward face — the LED strips mount on ±Z
         const LEG_W = 0.44, LEG_D = 0.62; // blade: thin across, deep radially
-        const LEAN = Math.tan((2 * Math.PI) / 180); // near-vertical, a slight outward lean
+        const LEAN = Math.tan((9 * Math.PI) / 180); // legs splay out ~9° (the user's reference)
         const legs = [];
         for (const sx of [-1, 1])
             for (const sz of [-1, 1]) {
