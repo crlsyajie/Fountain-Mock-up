@@ -408,23 +408,10 @@ class TowerApp {
     const kBox = new THREE.Mesh(new THREE.BoxGeometry(kw - 0.01, kh, kw - 0.01), dark); kBox.position.y = Y.capBottom + kh / 2; s.add(kBox);
     for (const m of ring4(s, () => ledFace(cap, kw, kh), kw, Y.capBottom + kh / 2)) this.faceAnchor(1, m);
 
-    // dome: solid glowing blue sphere sitting on the top tier, bright LED meridians, thin spire
-    const gr = 0.53, gy = Y.capTop + gr * 0.72;
-    const globe = new THREE.Mesh(new THREE.SphereGeometry(gr, 48, 32), new THREE.MeshBasicMaterial({ color: 0x1f3fd6, toneMapped: false }));
-    globe.position.y = gy; s.add(globe);
-    const lines: number[] = [];
-    for (let m = 0; m < 20; m++) {                       // meridians
-      const a = (m / 20) * Math.PI * 2;
-      for (let k = 0; k < 24; k++) {
-        const p0 = (k / 24) * Math.PI, p1 = ((k + 1) / 24) * Math.PI, R = gr * 1.004;
-        lines.push(Math.sin(p0) * Math.cos(a) * R, Math.cos(p0) * R, Math.sin(p0) * Math.sin(a) * R,
-                   Math.sin(p1) * Math.cos(a) * R, Math.cos(p1) * R, Math.sin(p1) * Math.sin(a) * R);
-      }
-    }
-    const lg = new THREE.BufferGeometry(); lg.setAttribute("position", new THREE.Float32BufferAttribute(lines, 3));
-    const mer = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xc9d8ff, toneMapped: false })); mer.position.y = gy; s.add(mer);
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.02, 0.7, 6), steel); spire.position.y = gy + gr + 0.33; s.add(spire);
-    const glow = new THREE.PointLight(0x6f8cff, 1.1, 10); glow.position.y = gy; s.add(glow);
+    // globe: wireframe ball (the user's choice)
+    const globe = new THREE.Mesh(new THREE.IcosahedronGeometry(0.62, 1), new THREE.MeshBasicMaterial({ color: 0xb9c6ff, wireframe: true }));
+    globe.position.y = Y.capTop + 0.75; s.add(globe);
+    const glow = new THREE.PointLight(0xe8eeff, 1.1, 10); glow.position.y = Y.capTop + 0.75; s.add(glow);
 
     if (tex.batches) {
       for (const b of tex.batches.images)
