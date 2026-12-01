@@ -32,8 +32,8 @@ const SIZE = {
 };
 // Vertical stack (model units, ground = 0)
 const Y = {
-  plinthTop: 0.4,
-  cubeBottom: 4.3,
+  slabH: 0.4,                       // thick white slab under the LED block (real structure)
+  cubeBottom: 3.8,                  // legs ≈ 0.75 × block width tall, as in the site photo
   get cubeTop() { return this.cubeBottom + SIZE.photo.h * PX; },
   get creamBottom() { return this.cubeTop + 0.35; },
   get creamTop() { return this.creamBottom + SIZE.cream.h * PX; },
@@ -43,12 +43,12 @@ const Y = {
   get capTop() { return this.capBottom + SIZE.cap.h * PX; },
 };
 // The two metal rings cross the tall panels at ~52–62% and ~74–84% of their height (from the top)
-const RING_FRACTIONS = [0.57, 0.79];
+const RING_FRACTIONS = [0.62, 0.82];   // from the front-view site photo
 
 const VIEWS: Record<ViewName, { pos: [number, number, number]; target: [number, number, number] }> = {
-  street: { pos: [21.5, 1.8, 27], target: [0, 5.3, 0] },
-  front: { pos: [0.01, 5.6, 36], target: [0, 5.4, 0] },
-  aerial: { pos: [23, 27, 23], target: [0, 5, 0] },
+  street: { pos: [21.5, 1.8, 27], target: [0, 5.1, 0] },
+  front: { pos: [0.01, 5.4, 36], target: [0, 5.2, 0] },
+  aerial: { pos: [23, 27, 23], target: [0, 4.8, 0] },
 };
 
 function loadTexture(src: string): Promise<any> {
@@ -236,18 +236,27 @@ class TowerApp {
     const concrete = new THREE.MeshStandardMaterial({ color: 0x3a3f4b, metalness: 0.1, roughness: 0.85 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x0c1018, roughness: 0.9 });
 
-    // ground + water ring
+    // ground: open plaza, the legs stand straight on it (no plinth or pool in the real structure)
     const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 64), new THREE.MeshStandardMaterial({ color: 0x05070d, roughness: 0.4, metalness: 0.3 }));
     ground.rotation.x = -Math.PI / 2; s.add(ground);
-    const pool = new THREE.Mesh(new THREE.RingGeometry(4.2, 7.5, 64), new THREE.MeshStandardMaterial({ color: 0x0b1a33, roughness: 0.15, metalness: 0.6 }));
-    pool.rotation.x = -Math.PI / 2; pool.position.y = 0.01; s.add(pool);
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(4.8, Y.plinthTop, 4.8), concrete); plinth.position.y = Y.plinthTop / 2; s.add(plinth);
-    // fountain jets: a ring of soft points around the plinth
-    const jetMat = new THREE.MeshBasicMaterial({ color: 0xfff1c4, transparent: true, opacity: 0.85 });
-    for (let i = 0; i < 72; i++) {
-      const a = (i / 72) * Math.PI * 2, r = 5.2 + (i % 3) * 0.35;
-      const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 0.5 + (i % 4) * 0.15, 6), jetMat);
-      jet.position.set(Math.cos(a) * r, 0.3, Math.sin(a) * r); s.add(jet);
+    const pad = new THREE.Mesh(new THREE.CircleGeometry(4.6, 64), new THREE.MeshStandardMaterial({ color: 0x07090f, roughness: 0.95, metalness: 0.0 }));
+    pad.rotation.x = -Math.PI / 2; pad.position.y = 0.005; s.add(pad);
+    void concrete;
+    // people for scale: 1 unit ≈ 1.95 m (the 2304 px block is ≈ 4.5 m tall on site), so an adult ≈ 0.87 units
+    {
+      let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+      const tones = [0x2a2f3a, 0x3b3530, 0xd9d6cf, 0x1d2129, 0x4a4f5c, 0xe8e4dc, 0x14161c];
+      const skin = new THREE.MeshStandardMaterial({ color: 0x8a6a55, roughness: 0.9 });
+      for (let i = 0; i < 90; i++) {
+        const a = rnd() * Math.PI * 2, r = 3.0 + Math.sqrt(rnd()) * 7.5;
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        const h = (rnd() < 0.18 ? 0.62 : 0.84) + rnd() * 0.08;          // kids and adults
+        const mat = new THREE.MeshStandardMaterial({ color: tones[Math.floor(rnd() * tones.length)], roughness: 0.95, emissive: 0x0b0d12 });
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(h * 0.12, h * 0.15, h * 0.84, 10), mat);
+        body.position.set(x, h * 0.42, z); s.add(body);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(h * 0.075, 10, 8), rnd() < 0.5 ? skin : mat);
+        head.position.set(x, h * 0.92, z); s.add(head);
+      }
     }
 
     // octagon outline shared by the middle LED block and the saucer: a chamfered octagon — the 4 photo cards are the wide faces, the 4 download panels the angled corners
@@ -264,34 +273,35 @@ class TowerApp {
       m.rotation.x = Math.PI / 2; m.position.y = y0 + h; return m;   // shape plane -> horizontal, extruded downward from y0+h
     };
 
-    // base, as in the reference photo: a pale saucer under the block, four dark legs splaying out to the ground.
-    // The saucer's top is the block's own octagon (same width), tapering in underneath.
-    const SAUCER_H = 0.24, saucerBottom = Y.cubeBottom - SAUCER_H - 0.05, TAPER = 0.9;   // thin plate, gentle bevel
-    // pale soffit: vertex colours grade the underside from near-white at the centre to soft grey at the edge
-    const saucerMat = new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0x2a2e38, roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide });
-    const topPts: any[] = octo(0.03).getPoints(), yTop = Y.cubeBottom - 0.05;
-    const pos: number[] = [], col: number[] = [];
-    const EDGE = [0.74, 0.76, 0.8], SIDE = [0.82, 0.84, 0.88], CENTRE = [0.96, 0.97, 0.99];
-    const tri = (p: number[], q: number[], r: number[], cp: number[], cq: number[], cr: number[]) => { pos.push(...p, ...q, ...r); col.push(...cp, ...cq, ...cr); };
-    for (let i = 0; i < 8; i++) {
-      const A = topPts[i], B = topPts[(i + 1) % 8];
-      const a1 = [A.x, yTop, A.y], b1 = [B.x, yTop, B.y];
-      const a0 = [A.x * TAPER, saucerBottom, A.y * TAPER], b0 = [B.x * TAPER, saucerBottom, B.y * TAPER];
-      tri(a1, b1, b0, SIDE, SIDE, EDGE); tri(a1, b0, a0, SIDE, EDGE, EDGE);          // bevelled edge
-      tri([0, saucerBottom, 0], b0, a0, CENTRE, EDGE, EDGE);                        // underside soffit
-    }
-    const sg = new THREE.BufferGeometry();
-    sg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    sg.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-    sg.computeVertexNormals();
-    s.add(new THREE.Mesh(sg, saucerMat));
-    s.add(prism(octo(0.045), 0.035, new THREE.MeshBasicMaterial({ color: 0xf2f5ff }), yTop - 0.035));   // crisp lit edge band on the same outline
-    const legMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.95, metalness: 0.02 });
-    // each leg gets its own frame: Y along the leg, X across it (horizontal), Z out of its outward face — the LED strips mount on +Z
-    const LEG_W = 0.52, LEG_D = 0.52;                    // square section: one LED strip covers each long face
+    // base, as in the site photo: a thick white slab under the block (slightly inset), then four blade-shaped pillars
+    // under the angled corners — pale perforated panels with speaker grilles, leaning out a little toward the ground.
+    const slabBottom = Y.cubeBottom - Y.slabH;
+    const slabMat = new THREE.MeshStandardMaterial({ color: 0xe9edf4, emissive: 0x3a4152, roughness: 0.8, metalness: 0.05 });
+    s.add(prism(octo(-0.12), Y.slabH - 0.004, slabMat, slabBottom));
+    s.add(prism(octo(-0.10), 0.03, new THREE.MeshBasicMaterial({ color: 0xf2f5ff }), slabBottom - 0.034));   // lit lower edge
+    // pillar panels: light grey perforated skin, two speaker-grille blocks on each wide face
+    const grille = (() => {
+      const c = document.createElement("canvas"); c.width = 256; c.height = 768; const g = c.getContext("2d")!;
+      g.fillStyle = "#c3c7cf"; g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = "rgba(90,96,110,0.28)";
+      for (let y = 4; y < c.height; y += 9) for (let x = (y / 9) % 2 ? 4 : 8.5; x < c.width; x += 9) { g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill(); }
+      g.fillStyle = "#1c1f27";
+      for (const gy of [0.3, 0.62]) for (let r = 0; r < 2; r++) for (let k = 0; k < 6; k++) {
+        g.beginPath(); g.arc(c.width * 0.27 + k * 22, c.height * gy + r * 22, 7, 0, 7); g.fill();
+      }
+      const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8; return t;
+    })();
+    const legSide = new THREE.MeshStandardMaterial({ map: grille, emissive: 0x262a33, roughness: 0.9, metalness: 0.02 });
+    const legEdge = new THREE.MeshStandardMaterial({ color: 0x14171e, roughness: 0.9 });
+    const legMat = [legSide, legSide, legEdge, legEdge, legEdge, legEdge];   // box faces: ±X (wide, grilles), ±Y, ±Z (narrow, LED strips)
+    // each leg gets its own frame: Y along the leg, X across it (horizontal), Z out of its outward face — the LED strips mount on ±Z
+    const LEG_W = 0.44, LEG_D = 0.62;                    // blade: thin across, deep radially
+    const LEAN = Math.tan((2 * Math.PI) / 180);          // near-vertical, a slight outward lean
     const legs: Array<{ mid: any; basis: any; len: number }> = [];
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      const foot = new THREE.Vector3(sx * 3.15, 0, sz * 3.15), head = new THREE.Vector3(sx * 1.3, saucerBottom + 0.06, sz * 1.3);   // meets the tapered underside
+      const rTop = cornerApo - 0.12 - LEG_D / 2 - 0.02, hTop = slabBottom + 0.02, rFoot = rTop + hTop * LEAN;
+      const d = new THREE.Vector3(sx, 0, sz).normalize();
+      const foot = d.clone().multiplyScalar(rFoot), head = d.clone().multiplyScalar(rTop).setY(hTop);
       const yAx = new THREE.Vector3().subVectors(head, foot), len = yAx.length(); yAx.normalize();
       const out = new THREE.Vector3(sx, 0, sz).normalize();
       const xAx = new THREE.Vector3().crossVectors(yAx, out).normalize();
@@ -328,8 +338,10 @@ class TowerApp {
       const faces: Array<[any, { w: number; h: number }, number, number]> = [   // texture, size, yaw in leg frame, face offset
         [stripTall, SIZE.stripTall, 0, LEG_D / 2], [stripShort, SIZE.stripShort, Math.PI, LEG_D / 2]];   // front + back only (no LED on the sides)
       for (const [t, sz, yaw, off] of faces) {
-        const w = (yaw === 0 || yaw === Math.PI ? LEG_W : LEG_D) - 0.04;    // fill the face, small border
-        const h = w * sz.h / sz.w;                                         // keep the strip artwork's proportions
+        let w = (yaw === 0 || yaw === Math.PI ? LEG_W : LEG_D) - 0.06;      // fill the narrow face, small border
+        let h = w * sz.h / sz.w;                                           // keep the strip artwork's proportions
+        const maxH = (L.len - 0.3) * sz.h / SIZE.stripTall.h;              // fit the leg (inner strip a little shorter)
+        if (h > maxH) { h = maxH; w = h * sz.w / sz.h; }
         const g = new THREE.Group();                                       // leg frame
         const f = ledFace(t, w, h);
         f.rotation.y = yaw;
@@ -353,22 +365,27 @@ class TowerApp {
     // Free-standing LED rings: round, set well clear of the vertical panels (gap all round), held by brackets from the corner poles
     const corner = (cw / 2) * Math.SQRT2;                 // panel corner distance from the axis
     RING_FRACTIONS.forEach((f, k) => {
-      const r = corner + 0.38, h = 0.32, y = Y.creamTop - f * ch;
+      // free-standing hoop, as on site: glowing white LED band outside, silver inside, a flat silver underside
+      // top ring hugs the shaft, bottom ring ~1.2x wider (site photos)
+      const r = k === 0 ? corner + 0.1 : (corner + 0.1) * 1.19, h = 0.24, dep = 0.11, y = Y.creamTop - f * ch;
       const t = tickerTexture(k % 2 === 1);
       this.ringTextures.push({ tex: t, speed: k % 2 ? -0.018 : 0.022 });
       const band = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 128, 1, true),
-        new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide, toneMapped: false }));
+        new THREE.MeshBasicMaterial({ map: t, side: THREE.FrontSide, toneMapped: false }));
       band.position.y = y; s.add(band);
-      this.anchors.push({ n: 4, pts: [], normals: [], ring: { r, y } });
-      for (const dy of [-h / 2, h / 2]) {               // thin steel lips on the screen edges
-        const lip = new THREE.Mesh(new THREE.TorusGeometry(r, 0.02, 8, 128), steel);
-        lip.rotation.x = Math.PI / 2; lip.position.y = y + dy; s.add(lip);
+      const hoopMat = new THREE.MeshStandardMaterial({ color: 0xb9bfcc, emissive: 0x3a3f4c, metalness: 0.6, roughness: 0.35, side: THREE.DoubleSide });
+      const inner = new THREE.Mesh(new THREE.CylinderGeometry(r - dep, r - dep, h, 128, 1, true), hoopMat);
+      inner.position.y = y; s.add(inner);
+      for (const dy of [-h / 2, h / 2]) {               // flat top and underside of the hoop
+        const face = new THREE.Mesh(new THREE.RingGeometry(r - dep, r, 128), hoopMat);
+        face.rotation.x = -Math.PI / 2; face.position.y = y + dy; s.add(face);
       }
+      this.anchors.push({ n: 4, pts: [], normals: [], ring: { r, y } });
       for (let c = 0; c < 4; c++) {                     // brackets: corner pole -> ring
         const a = Math.PI / 4 + (c * Math.PI) / 2;
-        for (const dy of [-h * 0.3, h * 0.3]) {
+        for (const dy of [0]) {
           s.add(beam(new THREE.Vector3(Math.sin(a) * corner, y + dy, Math.cos(a) * corner),
-                     new THREE.Vector3(Math.sin(a) * (r - 0.02), y + dy, Math.cos(a) * (r - 0.02)), 0.035, steel));
+                     new THREE.Vector3(Math.sin(a) * (r - dep), y + dy, Math.cos(a) * (r - dep)), 0.025, steel));
         }
       }
     });
@@ -391,10 +408,23 @@ class TowerApp {
     const kBox = new THREE.Mesh(new THREE.BoxGeometry(kw - 0.01, kh, kw - 0.01), dark); kBox.position.y = Y.capBottom + kh / 2; s.add(kBox);
     for (const m of ring4(s, () => ledFace(cap, kw, kh), kw, Y.capBottom + kh / 2)) this.faceAnchor(1, m);
 
-    // globe
-    const globe = new THREE.Mesh(new THREE.IcosahedronGeometry(0.62, 1), new THREE.MeshBasicMaterial({ color: 0xb9c6ff, wireframe: true }));
-    globe.position.y = Y.capTop + 0.75; s.add(globe);
-    const glow = new THREE.PointLight(0xe8eeff, 1.1, 10); glow.position.y = Y.capTop + 0.75; s.add(glow);
+    // dome: solid glowing blue sphere sitting on the top tier, bright LED meridians, thin spire
+    const gr = 0.53, gy = Y.capTop + gr * 0.72;
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(gr, 48, 32), new THREE.MeshBasicMaterial({ color: 0x1f3fd6, toneMapped: false }));
+    globe.position.y = gy; s.add(globe);
+    const lines: number[] = [];
+    for (let m = 0; m < 20; m++) {                       // meridians
+      const a = (m / 20) * Math.PI * 2;
+      for (let k = 0; k < 24; k++) {
+        const p0 = (k / 24) * Math.PI, p1 = ((k + 1) / 24) * Math.PI, R = gr * 1.004;
+        lines.push(Math.sin(p0) * Math.cos(a) * R, Math.cos(p0) * R, Math.sin(p0) * Math.sin(a) * R,
+                   Math.sin(p1) * Math.cos(a) * R, Math.cos(p1) * R, Math.sin(p1) * Math.sin(a) * R);
+      }
+    }
+    const lg = new THREE.BufferGeometry(); lg.setAttribute("position", new THREE.Float32BufferAttribute(lines, 3));
+    const mer = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xc9d8ff, toneMapped: false })); mer.position.y = gy; s.add(mer);
+    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.02, 0.7, 6), steel); spire.position.y = gy + gr + 0.33; s.add(spire);
+    const glow = new THREE.PointLight(0x6f8cff, 1.1, 10); glow.position.y = gy; s.add(glow);
 
     if (tex.batches) {
       for (const b of tex.batches.images)
