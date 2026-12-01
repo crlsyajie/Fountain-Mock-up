@@ -10,7 +10,13 @@ interface Textures {
   black: string; cap: string; download: string; stripTall: string; stripShort: string;
   photos: { Discover: string; Reward: string; Meal: string; Beach: string };
   content?: Record<string, string[]>;   // large previews of each screen file, keyed by guide number
+  // content batches: per face (front, right, back, left) the cream panel and the photo card show the same photo
+  batches?: {
+    images: Array<{ cream: string[]; square: string[]; names: string[]; content: Record<string, string[]>; sameCream?: boolean }>;   // batch 1, batch 2, V2 (one cream on all 4 faces)
+    videos: { cream: string[]; square: string[]; names: string[] };                                            // batch 3: looping videos (data URIs)
+  };
 }
+const VIDEO = 99;   // batch id of the looping-video set
 type ViewName = "street" | "front" | "aerial";
 
 const PX = 1 / 1000;
@@ -109,9 +115,16 @@ function beam(from: any, to: any, radius: number, mat: any): any {
 class TowerApp {
   private renderer: any; private scene: any; private camera: any; private controls: any;
   private creamFaces: any[] = []; private creamTextures: any[] = [];
+  private photoFaces: any[] = [];
+  private batchTex: Array<{ cream: any[]; square: any[] }> = [];
+  private videos: HTMLVideoElement[] = []; private videoTex: Array<{ cream: any[]; square: any[] }> | null = null;
+  private videoSrc: { cream: string[]; square: string[] } | null = null;
+  batch = 0;
   private ringTextures: Array<{ tex: any; speed: number }> = [];
   // screen guide: numbered labels, each pinned to whichever copy of that screen faces the camera
-  private anchors: Array<{ n: number; pts: any[]; normals: any[]; ring?: { r: number; y: number }; el?: HTMLElement }> = [];
+  private anchors: Array<{ n: number; pts: any[]; normals: any[]; ring?: { r: number; y: number }; el?: HTMLElement;
+    line?: SVGLineElement; dot?: SVGCircleElement; ax?: number; ay?: number }> = [];
+
   showLabels = true;
   private shiftPx = 0;   // keeps the tower clear of the legend panel
   private clock = new THREE.Clock();
@@ -149,19 +162,21 @@ class TowerApp {
     this.anchor(n, p, new THREE.Vector3(Math.sin(m.rotation.y), 0, Math.cos(m.rotation.y)));
   }
   attachLabels(layer: HTMLElement, onPick: (n: number) => void): void {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg") as SVGSVGElement; svg.setAttribute("class", "leaders"); svg.setAttribute("aria-hidden", "true");
+    layer.appendChild(svg);
     for (const a of this.anchors) {
+      const line = document.createElementNS(NS, "line") as SVGLineElement; const dot = document.createElementNS(NS, "circle") as SVGCircleElement;
+      dot.setAttribute("r", "4"); svg.appendChild(line); svg.appendChild(dot); a.line = line; a.dot = dot;
       const el = document.createElement("button"); el.type = "button"; el.className = "tag"; el.textContent = String(a.n); el.hidden = true;
       el.setAttribute("aria-label", `Screen ${a.n}: show content`);
       el.addEventListener("click", () => onPick(a.n));
       layer.appendChild(el); a.el = el;
     }
   }
-  /** Screen position of every label (for the static placement map). */
+  /** Screen position of every label's anchor point on the tower (for the static placement map). */
   labelPositions(): Array<{ n: number; x: number; y: number }> {
-    return this.anchors.filter((a) => a.el && !a.el.hidden).map((a) => {
-      const m = /translate\(([-\d.]+)px, ?([-\d.]+)px\)/.exec(a.el!.style.transform);
-      return { n: a.n, x: m ? +m[1] : 0, y: m ? +m[2] : 0 };
-    });
+    return this.anchors.filter((a) => a.el && !a.el.hidden).map((a) => ({ n: a.n, x: a.ax ?? 0, y: a.ay ?? 0 }));
   }
   /** The copy of a screen that faces `cam` most squarely (null when none faces it). */
   private bestPoint(a: { pts: any[]; normals: any[]; ring?: { r: number; y: number } }, cam: any): any {
@@ -179,15 +194,36 @@ class TowerApp {
 
   private updateLabels(): void {
     const w = this.host.clientWidth, h = this.host.clientHeight, cam = this.camera.position;
+    const hide = (a: any) => { if (a.el) a.el.hidden = true; if (a.line) a.line.style.display = "none"; if (a.dot) a.dot.style.display = "none"; };
+    const vis: Array<{ a: any; x: number; y: number }> = [];
     for (const a of this.anchors) {
       if (!a.el) continue;
-      if (!this.showLabels) { a.el.hidden = true; continue; }
+      if (!this.showLabels) { hide(a); continue; }
       const bp = this.bestPoint(a, cam);
-      if (!bp) { a.el.hidden = true; continue; }
+      if (!bp) { hide(a); continue; }
       const p = bp.clone().project(this.camera);
-      if (p.z > 1) { a.el.hidden = true; continue; }
-      a.el.hidden = false;
-      a.el.style.transform = `translate(${((p.x + 1) / 2 * w).toFixed(1)}px, ${((1 - p.y) / 2 * h).toFixed(1)}px)`;
+      if (p.z > 1) { hide(a); continue; }
+      vis.push({ a, x: (p.x + 1) / 2 * w, y: (1 - p.y) / 2 * h });
+    }
+    if (!vis.length) return;
+    // callouts like the printed map: numbers in a column either side of the tower, a leader line to the screen
+    const cx = vis.reduce((s, v) => s + v.x, 0) / vis.length;
+    const spread = Math.max(40, ...vis.map((v) => Math.abs(v.x - cx)));
+    const colL = Math.max(22, cx - spread - 90), colR = Math.min(w - 22, cx + spread + 90);
+    const sides: Record<string, number[]> = { L: [], R: [] }; const count = { L: 0, R: 0 };
+    for (const v of vis.sort((p, q) => p.y - q.y)) {
+      const near = Math.abs(v.x - cx) < spread * 0.2;
+      const side = near ? (count.L <= count.R ? "L" : "R") : (v.x < cx ? "L" : "R");
+      count[side as "L" | "R"]++;
+      let by = v.y; for (const u of sides[side]) if (Math.abs(by - u) < 34) by = u + 34;
+      sides[side].push(by);
+      const bx = side === "L" ? colL : colR, a = v.a;
+      a.ax = v.x; a.ay = v.y; a.el.hidden = false;
+      a.el.style.transform = `translate(${bx.toFixed(1)}px, ${by.toFixed(1)}px)`;
+      a.line.style.display = ""; a.dot.style.display = "";
+      a.line.setAttribute("x1", (bx + (side === "L" ? 13 : -13)).toFixed(1)); a.line.setAttribute("y1", by.toFixed(1));
+      a.line.setAttribute("x2", v.x.toFixed(1)); a.line.setAttribute("y2", v.y.toFixed(1));
+      a.dot.setAttribute("cx", v.x.toFixed(1)); a.dot.setAttribute("cy", v.y.toFixed(1));
     }
   }
 
@@ -279,7 +315,7 @@ class TowerApp {
       const a = (i * Math.PI) / 2, c = a + Math.PI / 4;
       const face = ledFace(photoTex[i], pw, cubeH);
       face.position.set(Math.sin(a) * (apo + 0.004), cyMid, Math.cos(a) * (apo + 0.004)); face.rotation.y = a; s.add(face);
-      this.faceAnchor(5 + i, face);
+      this.faceAnchor(5 + i, face); this.photoFaces.push(face);
       const corner = ledFace(dlTex, dw, cubeH);
       corner.position.set(Math.sin(c) * (cornerApo + 0.004), cyMid, Math.cos(c) * (cornerApo + 0.004)); corner.rotation.y = c; s.add(corner);
       this.faceAnchor(9, corner);
@@ -360,7 +396,63 @@ class TowerApp {
     globe.position.y = Y.capTop + 0.75; s.add(globe);
     const glow = new THREE.PointLight(0xe8eeff, 1.1, 10); glow.position.y = Y.capTop + 0.75; s.add(glow);
 
+    if (tex.batches) {
+      for (const b of tex.batches.images)
+        this.batchTex.push({ cream: await Promise.all(b.cream.map(loadTexture)), square: await Promise.all(b.square.map(loadTexture)) });
+      this.videoSrc = tex.batches.videos;
+    }
     this.loop();
+  }
+
+  /** Image batches (0 = batch 1, 1 = batch 2, 2 = V2) swap the still textures; VIDEO plays the looping videos, all started together and kept in sync. */
+  async setBatch(n: number): Promise<void> {
+    this.batch = n;
+    if (n !== VIDEO) {
+      for (const v of this.videos) v.pause();
+      const t = this.batchTex[n]; if (!t) return;
+      this.creamFaces.forEach((f, i) => { f.material.map = t.cream[i % t.cream.length]; f.material.needsUpdate = true; });
+      this.photoFaces.forEach((f, i) => { f.material.map = t.square[i]; f.material.needsUpdate = true; });
+      return;
+    }
+    if (!this.videoSrc) return;
+    if (!this.videoTex) {
+      const make = (src: string) => {
+        const bin = atob(src.split(",")[1]); const buf = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+        const v = document.createElement("video");
+        v.muted = true; v.loop = true; v.playsInline = true; v.preload = "auto"; v.setAttribute("muted", ""); v.setAttribute("playsinline", "");
+        v.src = URL.createObjectURL(new Blob([buf], { type: "video/mp4" }));
+        this.videos.push(v);
+        const t = new THREE.VideoTexture(v); t.encoding = THREE.sRGBEncoding; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false;
+        return t;
+      };
+      this.videoTex = [{ cream: this.videoSrc.cream.map(make), square: this.videoSrc.square.map(make) }];
+    }
+    const vt = this.videoTex[0];
+    this.creamFaces.forEach((f, i) => { f.material.map = vt.cream[i]; f.material.needsUpdate = true; });
+    this.photoFaces.forEach((f, i) => { f.material.map = vt.square[i]; f.material.needsUpdate = true; });
+    // start every screen at 0 s together, once all of them can play
+    await Promise.all(this.videos.map((v) => v.readyState >= 3 ? Promise.resolve() : new Promise((r) => v.addEventListener("canplay", r, { once: true }))));
+    if (this.batch !== VIDEO) return;
+    for (const v of this.videos) { v.pause(); v.currentTime = 0; }
+    await Promise.all(this.videos.map((v) => v.play().catch(() => undefined)));
+  }
+  /** Current position of the synced videos (null when the video batch isn't showing). */
+  videoClock(): { t: number; d: number } | null {
+    if (this.batch !== VIDEO || !this.videos.length) return null;
+    const m = this.videos[0]; return { t: m.currentTime, d: m.duration || 30 };
+  }
+  /** Keep every video on the first one's clock (corrects drift and loop wrap). */
+  private syncVideos(): void {
+    if (this.batch !== VIDEO || this.videos.length < 2) return;
+    const m = this.videos[0]; if (m.paused || m.seeking) return;
+    for (let i = 1; i < this.videos.length; i++) {
+      const v = this.videos[i]; if (v.seeking) continue;
+      if (v.paused) v.play().catch(() => undefined);
+      let d = v.currentTime - m.currentTime; const D = m.duration || 30;
+      if (d > D / 2) d -= D; if (d < -D / 2) d += D;
+      if (Math.abs(d) > 0.1) v.currentTime = m.currentTime;
+    }
   }
 
   setVersion(i: number): void {
@@ -400,6 +492,7 @@ class TowerApp {
     if (this.auto) for (const r of this.ringTextures) r.tex.offset.x = (r.tex.offset.x + r.speed * dt * 4) % 1;   // ticker scrolls (pauses with Auto-rotate)
     this.controls.autoRotate = this.auto && !this.flight;
     this.controls.update();
+    this.syncVideos();
     this.renderer.render(this.scene, this.camera);
     this.updateLabels();
   };
@@ -421,6 +514,25 @@ const LEGEND: Array<[number, string, string, string]> = [
   [11, "Leg strip · inner face", "384 × 3072 px · 4 legs", "11_Leg-strip-inner_LED5_384x3072.png"],
 ];
 
+const FACE = ["front", "right", "back", "left"];
+function legendFor(tex: Textures, batch: number): Array<[number, string, string, string]> {
+  const b = tex.batches; if (!b) return LEGEND;
+  return LEGEND.map((r): [number, string, string, string] => {
+    const [n] = r;
+    if (batch !== VIDEO) {
+      const im = b.images[batch], names = im.names;
+      if (n === 3 && im.sameCream) return r;
+      if (n === 3) return [3, `Cream panel · matches the photo card below`, "1408 × 5888 px · 4 faces, one per face", names.map((x, i) => `${FACE[i]}: Cream_V2_${x}`).join(" · ")];
+      if (n >= 5 && n <= 8) return [n, `Photo card · ${names[n - 5]}`, `2304 × 2304 px · ${FACE[n - 5]}`, `${names[n - 5]}_2304x2304.png`];
+    } else {
+      const names = b.videos.names;
+      if (n === 3) return [3, "Cream panel video · 30 s loop", "1408 × 5888 px · 4 faces, matches the card below", "Fountain_Vertical-cream_1408x5888_Col1–4_…_loop_30s.mp4"];
+      if (n >= 5 && n <= 8) return [n, `Card video · ${names[n - 5]}`, `2304 × 2304 px · ${FACE[n - 5]} · 30 s loop`, `Fountain_Square-card_2304x2304_Col${n - 4}_…_loop_30s.mp4`];
+    }
+    return r;
+  });
+}
+
 async function main(): Promise<void> {
   const stage = document.getElementById("stage")!;
   const status = document.getElementById("status")!;
@@ -438,15 +550,24 @@ async function main(): Promise<void> {
   const viewer = document.getElementById("viewer") as HTMLDialogElement;
   const vImgs = document.getElementById("v-imgs")!, vNum = document.getElementById("v-num")!;
   const vTitle = document.getElementById("v-title")!, vSize = document.getElementById("v-size")!, vFile = document.getElementById("v-file")!;
+  let rows = LEGEND;
+  const contentFor = (n: number): string[] => {
+    const b = tex.batches, k = String(n);
+    if (b && (n === 3 || (n >= 5 && n <= 8))) {
+      if (app.batch !== VIDEO) return b.images[app.batch].content[k] ?? [];
+      return [...(b.images[0].content[k] ?? []), ...(b.images[1].content[k] ?? [])];   // video: shows both photos it moves between
+    }
+    return tex.content?.[k] ?? [];
+  };
   const open = (n: number) => {
-    const row = LEGEND.find((r) => r[0] === n); if (!row) return;
+    const row = rows.find((r) => r[0] === n); if (!row) return;
     const [, name, size, file] = row;
     const [dim, ...where] = size.split(" · ");
     vNum.textContent = String(n); vTitle.textContent = name; vSize.textContent = dim; vFile.textContent = file;
     document.getElementById("v-where")!.textContent = where.join(" · ");
     vImgs.innerHTML = "";
     vImgs.className = n === 4 ? "imgs wide" : "imgs";
-    for (const src of tex.content?.[String(n)] ?? []) {
+    for (const src of contentFor(n)) {
       const img = document.createElement("img"); img.src = src; img.alt = `${name} content`; vImgs.appendChild(img);
     }
     if (!viewer.open) viewer.showModal();
@@ -456,19 +577,23 @@ async function main(): Promise<void> {
   viewer.addEventListener("click", (e) => { if (e.target === viewer) viewer.close(); });   // click the backdrop to close
 
   const list = document.getElementById("legend-list")!;
-  for (const [n, name, size, file] of LEGEND) {
-    const li = document.createElement("li");
-    li.innerHTML = `<button type="button" class="item"><span class="num">${n}</span><span class="txt"><b>${name}</b><small>${size}</small><code>${file}</code></span></button>`;
-    li.querySelector("button")!.addEventListener("click", () => open(n));
-    list.appendChild(li);
-  }
+  const fillLegend = () => {
+    rows = legendFor(tex, app.batch); list.innerHTML = "";
+    for (const [n, name, size, file] of rows) {
+      const li = document.createElement("li");
+      li.innerHTML = `<button type="button" class="item"><span class="num">${n}</span><span class="txt"><b>${name}</b><small>${size}</small><code>${file}</code></span></button>`;
+      li.querySelector("button")!.addEventListener("click", () => open(n));
+      list.appendChild(li);
+    }
+  };
+  fillLegend();
   document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) =>
     b.addEventListener("click", () => app.setView(b.dataset.view as ViewName)));
   autoBtn.setAttribute("aria-pressed", String(app.autoRotate));
   autoBtn.addEventListener("click", () => { app.setAuto(!app.autoRotate); autoBtn.setAttribute("aria-pressed", String(app.autoRotate)); });
   labelBtn.addEventListener("click", () => { app.showLabels = !app.showLabels; labelBtn.setAttribute("aria-pressed", String(app.showLabels)); });
   const legendBtn = document.getElementById("legend-toggle") as HTMLButtonElement, legend = document.getElementById("legend")!;
-  const fit = () => app.setShift(!legend.hidden && innerWidth >= 720 ? Math.round(legend.getBoundingClientRect().width / 2) : 0);
+  const fit = () => app.setShift(!legend.hidden && !document.body.classList.contains("options-hidden") && innerWidth >= 720 ? Math.round(legend.getBoundingClientRect().width / 2) : 0);
   const setLegend = (open: boolean) => { legend.hidden = !open; legendBtn.setAttribute("aria-expanded", String(open)); fit(); };
   legendBtn.addEventListener("click", () => setLegend(legend.hidden));
   window.addEventListener("resize", fit);
@@ -476,6 +601,36 @@ async function main(): Promise<void> {
   await app.build(tex);
   app.attachLabels(document.getElementById("labels")!, open);
   app.setVersion(0);
+  const batchBtns = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-batch]"));
+  const pick = async (n: number) => {
+    batchBtns.forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.batch! === n)));
+    await app.setBatch(n); fillLegend();
+  };
+  batchBtns.forEach((b) => b.addEventListener("click", () => pick(+b.dataset.batch!)));
+  // timer for the video batch: time / length, which photo is showing, progress bar
+  const timer = document.getElementById("timer")!, tTime = document.getElementById("t-time")!, tPart = document.getElementById("t-part")!, tBar = document.getElementById("t-bar") as HTMLElement;
+  const fmt = (x: number) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`;
+  const tick = () => {
+    const c = app.videoClock(); timer.hidden = !c;
+    if (c) {
+      tTime.textContent = `${fmt(c.t)} / ${fmt(c.d)}`;
+      const sw = c.t >= 14.5 && c.t < 15.5, back = c.t >= c.d - 1;
+      tPart.textContent = sw ? "Switching to Batch 2 photo" : back ? "Looping back to Batch 1" : c.t < 15 ? "Batch 1 photo · zoom in" : "Batch 2 photo · zoom out";
+      timer.classList.toggle("switching", sw || back);
+      tBar.style.transform = `scaleX(${(c.t / c.d).toFixed(4)})`;
+    }
+    requestAnimationFrame(tick);
+  };
+  tick();
+  // burger: retract / show every option panel
+  const menu = document.getElementById("menu") as HTMLButtonElement;
+  menu.addEventListener("click", () => {
+    const open = menu.getAttribute("aria-expanded") !== "true";
+    menu.setAttribute("aria-expanded", String(open));
+    document.body.classList.toggle("options-hidden", !open);
+    fit();
+  });
+  if (tex.batches) await pick(2); else document.getElementById("batches")!.hidden = true;
   status.hidden = true;
 }
 main();

@@ -37,6 +37,35 @@
   .brand { pointer-events: auto; }
   .brand h1 { font-family: var(--display); font-weight: 600; font-size: clamp(1.05rem, 2.4vw, 1.45rem); margin: 0; letter-spacing: 0.01em; text-wrap: balance; }
   .brand p { margin: 4px 0 0; color: var(--muted); font-size: 0.8rem; }
+  .batches {
+    position: fixed; left: max(16px, env(safe-area-inset-left, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+    display: flex; gap: 6px; flex-wrap: wrap; max-width: calc(100vw - 32px - 140px); z-index: 2;
+  }
+  .right { display: flex; gap: 6px; align-items: flex-start; pointer-events: none; }
+  .right > * { pointer-events: auto; }
+  .pill.icon { display: grid; place-items: center; padding: 7px 9px; order: 2; }
+  .pill.icon[aria-expanded="false"] { background: var(--green); border-color: var(--lime); }
+  body.options-hidden .views, body.options-hidden .batches, body.options-hidden .legend-wrap { display: none; }
+  #timer {
+    position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+    min-width: 260px; padding: 8px 14px 10px; border-radius: 14px; background: var(--glass); border: 1px solid var(--line);
+    backdrop-filter: blur(8px); font-size: 0.78rem; display: grid; gap: 6px; pointer-events: none; z-index: 2;
+  }
+  body.options-hidden #timer { bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+  @media (max-width: 720px) {
+    /* below the fountain, just above the (wrapped) batch buttons */
+    #timer { bottom: calc(env(safe-area-inset-bottom, 0px) + 112px); min-width: min(260px, calc(100vw - 32px)); }
+    body.options-hidden #timer { bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+  }
+  #timer .t-row { display: flex; justify-content: space-between; gap: 14px; }
+  #t-time { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--lime); }
+  #t-part { color: var(--muted); }
+  .t-track { position: relative; height: 4px; border-radius: 3px; background: rgba(255,255,255,0.15); }
+  .t-mark { position: absolute; left: 50%; top: -4px; width: 2px; height: 12px; margin-left: -1px; background: var(--fg); border-radius: 1px; }
+  .t-scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.66rem; font-variant-numeric: tabular-nums; }
+  #timer.switching { border-color: var(--lime); }
+  #timer.switching #t-part { color: var(--lime); font-weight: 600; }
+  #t-bar { height: 100%; border-radius: 3px; background: var(--lime); transform-origin: left; transform: scaleX(0); }
   .views { display: flex; gap: 6px; pointer-events: auto; flex-wrap: wrap; justify-content: flex-end; }
 
   button { font: inherit; color: inherit; }
@@ -50,6 +79,9 @@
 
   /* screen guide labels */
   #labels { position: fixed; inset: 0; pointer-events: none; }
+  #labels .leaders { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  #labels .leaders line { stroke: var(--lime); stroke-width: 1.5; }
+  #labels .leaders circle { fill: var(--lime); }
   .tag { pointer-events: auto; cursor: pointer; border: 0; padding: 0; }
   .tag:hover { background: #d8ef77; }
   .tag {
@@ -126,16 +158,32 @@
     <h1>Sheikh Zayed Fountain · V2</h1>
     <p>Version V2 · Photo, cream, gradient · screen guide</p>
   </div>
-  <div class="views" role="group" aria-label="Camera">
+  <div class="right">
+  <button class="pill icon" type="button" id="menu" aria-expanded="true" aria-controls="views batches legend-wrap" aria-label="Show or hide options">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <div class="views" id="views" role="group" aria-label="Camera">
     <button class="pill" type="button" data-view="street" id="view-street">Street</button>
     <button class="pill" type="button" data-view="front" id="view-front">Front</button>
     <button class="pill" type="button" data-view="aerial" id="view-aerial">Aerial</button>
     <button class="pill" type="button" id="auto" aria-pressed="true">Auto-rotate</button>
     <button class="pill" type="button" id="labels-toggle" aria-pressed="true">Screen labels</button>
   </div>
+  </div>
 </header>
 
 <div id="labels"></div>
+<div id="timer" role="timer" aria-live="off" hidden>
+  <div class="t-row"><span id="t-time">0:00 / 0:30</span><span id="t-part"></span></div>
+  <div class="t-track"><div id="t-bar"></div><span class="t-mark" title="Image switch at 0:15"></span></div>
+  <div class="t-scale"><span>0:00</span><span>switch 0:15</span><span>0:30</span></div>
+</div>
+<div class="batches" id="batches" role="group" aria-label="Content batch">
+      <button class="pill" type="button" data-batch="2" aria-pressed="true">V2</button>
+      <button class="pill" type="button" data-batch="0" aria-pressed="false">Batch 1</button>
+      <button class="pill" type="button" data-batch="1" aria-pressed="false">Batch 2</button>
+      <button class="pill" type="button" data-batch="99" aria-pressed="false">Batch 3 · video</button>
+    </div>
 <dialog id="viewer" aria-labelledby="v-title">
   <button type="button" id="v-x" aria-label="Close">×</button>
   <div class="v-body">
@@ -150,7 +198,7 @@
     </div>
   </div>
 </dialog>
-<aside class="legend-wrap" aria-label="Screen guide">
+<aside class="legend-wrap" id="legend-wrap" aria-label="Screen guide">
   <div id="legend">
     <h2>What goes where</h2>
     <p>Each number on the tower matches a file in the Screen-content folder. Click a number or a row to see the file large.</p>
